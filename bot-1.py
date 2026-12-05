@@ -26,9 +26,9 @@ from telegram.ext import (
 
 BOT_TOKEN = os.environ["BOT_TOKEN"]
 
-CHANNEL_ID = os.getenv("CHANNEL_ID", "@SurxonAvtoMarket").strip()
+CHANNEL_ID = os.getenv("CHANNEL_ID", "@denov_avto_savdo").strip()
 CHANNEL_URL = os.getenv(
-    "CHANNEL_URL", "https://t.me/SurxonAvtoMarket"
+    "CHANNEL_URL", "https://t.me/denov_avto_savdo"
 ).strip()
 
 GROUP_ID = int(os.getenv("GROUP_ID", "-1003945847242"))
@@ -479,7 +479,7 @@ async def unlock_if_eligible(
                     f"🎉 <b>Assalomu alaykum, hurmatli {mention}!</b>\n\n"
                     f"Siz guruhimizga <b>{count} nafar</b> yangi a’zo qo‘shdingiz!\n\n"
                     "✅ Endi guruhda bemalol yozishingiz va avtomobil e’lonlarini joylashtirishingiz mumkin.\n\n"
-                    "🤝 <i>Faolligingiz uchun rahmat! Surxon Avto Market jamoasi.</i>"
+                    "🤝 <i>Faolligingiz uchun rahmat! Denov Avto Savdo jamoasi.</i>"
                 ),
                 parse_mode="HTML",
                 disable_web_page_preview=True,
@@ -513,7 +513,7 @@ async def send_subscription_prompt(
     keyboard = InlineKeyboardMarkup([
         [
             InlineKeyboardButton(
-                "📢 SURXON AVTO MARKET KANALIGA OBUNA BO‘LISH",
+                "📢 DENOV AVTO SAVDO KANALIGA OBUNA BO‘LISH",
                 url=CHANNEL_URL,
             )
         ],
@@ -592,7 +592,7 @@ async def check_subscription_callback(
 
     if not subscribed:
         await query.answer(
-            "❌ Siz hali kanalga obuna bo‘lmadingiz. Avval kanalga obuna bo‘lib, keyin qayta tekshiring.",
+            "❌ Siz hali @denov_avto_savdo kanaliga obuna bo‘lmadingiz. Avval kanalga obuna bo‘lib, keyin qayta tekshiring.",
             show_alert=True,
         )
         return
@@ -837,7 +837,7 @@ def main() -> None:
     )
 
     log.info(
-        "Surxon Avto Market Nazorat Bot ishga tushmoqda... "
+        "Denov Avto Savdo Nazorat Bot ishga tushmoqda... "
         "(kanal kommentlari himoyalangan; 3 taklif = doimiy ruxsat; 11 ta maxsus istisno faol)"
     )
 
