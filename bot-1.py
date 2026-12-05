@@ -1,9 +1,10 @@
-
 import asyncio
 import logging
 import os
 import time
 import sqlite3
+import threading
+from http.server import BaseHTTPRequestHandler, HTTPServer
 
 from html import escape
 
@@ -58,6 +59,25 @@ logging.basicConfig(
 )
 
 log = logging.getLogger("denov-avto-nazorat")
+
+
+# ---------------- RENDER PORT SERVER ----------------
+
+class HealthHandler(BaseHTTPRequestHandler):
+    def do_GET(self):
+        self.send_response(200)
+        self.end_headers()
+        self.wfile.write(b"OK")
+
+    def log_message(self, format, *args):
+        pass
+
+
+def start_health_server():
+    port = int(os.environ.get("PORT", "10000"))
+    server = HTTPServer(("0.0.0.0", port), HealthHandler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    log.info("HTTP health server port %s da ishga tushdi.", port)
 
 
 # ---------------- STATUSLAR ----------------
@@ -719,334 +739,4 @@ async def track_group_member(update, context):
 
 # ---------------- XIZMAT XABARLARI ----------------
 
-async def clean_service_messages(update, context):
-
-    message = update.effective_message
-    chat = update.effective_chat
-
-    if not message or not chat or chat.id != GROUP_ID:
-        return
-
-    try:
-        await message.delete()
-
-    except TelegramError:
-        log.exception(
-            "Guruh xizmat xabarini o'chirib bo'lmadi"
-        )
-
-
-# ---------------- ASOSIY MODERATSIYA ----------------
-
-async def moderate_group_message(update, context):
-
-    message = update.effective_message
-    chat = update.effective_chat
-
-    if not message or not chat or chat.id != GROUP_ID:
-        return
-
-    # MUHIM:
-    # Kanal postining avtomatik nusxasi,
-    # uning kommentlari va kommentlarga javoblar
-    # moderatsiyadan butunlay chiqariladi.
-    if is_channel_discussion_message(message):
-
-        log.info(
-            "Kanal kommenti aniqlandi. Moderatsiya o'tkazib yuborildi. "
-            "message_id=%s",
-            message.message_id,
-        )
-
-        return
-
-    user = update.effective_user
-
-    if not user or user.is_bot:
-        return
-
-    # Maxsus foydalanuvchilar.
-    if user.id in EXEMPT_USER_IDS:
-
-        try:
-            await restore_group_permissions(
-                context, user.id
-            )
-
-        except TelegramError:
-            log.exception(
-                "Maxsus foydalanuvchi ruxsatini tiklab bo'lmadi."
-            )
-
-        return
-
-    # Buyruqlarga tegmaymiz.
-    if message.text and message.text.startswith("/"):
-        return
-
-    invited = invite_count(user.id)
-
-    permanently_unlocked = has_permanent_unlock(
-        user.id
-    )
-
-    if invited >= INVITE_TARGET and not permanently_unlocked:
-
-        grant_permanent_unlock(user.id)
-
-        permanently_unlocked = True
-
-    subscribed = await is_subscribed(
-        context, user.id
-    )
-
-    # Doimiy ruxsat va kanal obunasi mavjud bo'lsa,
-    # foydalanuvchi bemalol yozadi.
-    if permanently_unlocked and subscribed:
-
-        await unlock_if_eligible(
-            context, user.id
-        )
-
-        return
-
-    # Shartlardan biri bajarilmasa xabar o'chiriladi.
-    try:
-        await message.delete()
-
-    except TelegramError:
-        log.exception(
-            "Xabarni o'chirib bo'lmadi. "
-            "Bot adminligi va delete_messages huquqini tekshiring. "
-            "user_id=%s",
-            user.id,
-        )
-
-    # Kanalga obuna bo'lmagan bo'lsa.
-    if not subscribed:
-
-        await send_subscription_prompt(
-            context, user
-        )
-
-        return
-
-    # Obuna bor, lekin 3 ta odam qo'shmagan.
-    now = time.monotonic()
-
-    last_notice = context.application.bot_data.setdefault(
-        "last_notice", {}
-    )
-
-    if now - last_notice.get(user.id, 0) >= NOTICE_COOLDOWN:
-
-        try:
-            mention = (
-                f'<a href="tg://user?id={user.id}">'
-                f'{user_display_name(user)}</a>'
-            )
-
-            remaining = max(
-                0,
-                INVITE_TARGET - invited,
-            )
-
-            await send_temporary_group_message(
-                context,
-                text=(
-                    f"👋 <b>Assalomu alaykum, {mention}!</b>\n\n"
-                    "🚘 Guruhda erkin yozish uchun yana "
-                    f"<b>{remaining} nafar</b> yangi a’zo qo‘shing.\n\n"
-                    f"👥 <b>Natijangiz: "
-                    f"{invited}/{INVITE_TARGET}</b>\n"
-                    "🎉 3 nafar a’zo qo‘shganingizdan so‘ng "
-                    "yozish huquqingiz avtomatik ochiladi.\n\n"
-                    "🤝 Faolligingiz uchun rahmat!"
-                ),
-                parse_mode="HTML",
-                disable_web_page_preview=True,
-            )
-
-            last_notice[user.id] = now
-
-        except TelegramError:
-            log.exception(
-                "Taklif eslatmasini yuborishda xato."
-            )
-
-
-# ---------------- KANAL OBUNASI O'ZGARISHI ----------------
-
-async def channel_membership_changed(update, context):
-
-    change = update.chat_member
-
-    if not change:
-        return
-
-    channel_id = context.application.bot_data.get(
-        "channel_id"
-    )
-
-    if channel_id is None or change.chat.id != channel_id:
-        return
-
-    user = change.new_chat_member.user
-
-    if user.is_bot:
-        return
-
-    if user.id in EXEMPT_USER_IDS:
-
-        await unlock_if_eligible(
-            context, user.id
-        )
-
-        return
-
-    was_subscribed = (
-        change.old_chat_member.status in ACTIVE_STATUSES
-    )
-
-    is_now_subscribed = (
-        change.new_chat_member.status in ACTIVE_STATUSES
-    )
-
-    if was_subscribed == is_now_subscribed:
-        return
-
-    if is_now_subscribed:
-
-        log.info(
-            "Kanalga obuna bo'ldi: %s",
-            user.id,
-        )
-
-        await unlock_if_eligible(
-            context, user.id
-        )
-
-    else:
-
-        log.info(
-            "Kanal obunasidan chiqdi: %s",
-            user.id,
-        )
-
-
-# ---------------- ISHGA TUSHIRISH ----------------
-
-async def post_init(application):
-
-    try:
-        channel = await application.bot.get_chat(
-            CHANNEL_ID
-        )
-
-        application.bot_data["channel_id"] = channel.id
-
-        log.info(
-            "Kanal topildi: %s (%s)",
-            channel.title,
-            channel.id,
-        )
-
-    except TelegramError:
-
-        log.exception(
-            "Kanalga ulanib bo'lmadi. "
-            "CHANNEL_ID va bot adminligini tekshiring."
-        )
-
-    # Maxsus foydalanuvchilarning huquqini tiklash.
-    for user_id in EXEMPT_USER_IDS:
-
-        try:
-            await restore_group_permissions(
-                application, user_id
-            )
-
-            log.info(
-                "Maxsus ruxsat tiklandi: %s",
-                user_id,
-            )
-
-        except TelegramError:
-
-            log.exception(
-                "Maxsus ruxsatni tiklab bo'lmadi: %s",
-                user_id,
-            )
-
-
-def main():
-
-    init_db()
-
-    app = (
-        Application.builder()
-        .token(BOT_TOKEN)
-        .post_init(post_init)
-        .build()
-    )
-
-    # Kanal obunasi o'zgarishini kuzatish.
-    app.add_handler(
-        ChatMemberHandler(
-            channel_membership_changed,
-            ChatMemberHandler.CHAT_MEMBER,
-        )
-    )
-
-    # Guruhga kirgan va chiqqan a'zolarni kuzatish.
-    app.add_handler(
-        ChatMemberHandler(
-            track_group_member,
-            ChatMemberHandler.CHAT_MEMBER,
-        ),
-        group=-1,
-    )
-
-    # Yangi a'zo va chiqib ketish xizmat xabarlarini tozalash.
-    app.add_handler(
-        MessageHandler(
-            filters.Chat(GROUP_ID)
-            & (
-                filters.StatusUpdate.NEW_CHAT_MEMBERS
-                | filters.StatusUpdate.LEFT_CHAT_MEMBER
-            ),
-            clean_service_messages,
-        )
-    )
-
-    # Guruh xabarlarini tekshirish.
-    # Kanal kommentlari yuqoridagi funksiya orqali
-    # avtomatik ravishda moderatsiyadan chiqariladi.
-    app.add_handler(
-        MessageHandler(
-            filters.Chat(GROUP_ID)
-            & ~filters.COMMAND
-            & ~filters.StatusUpdate.ALL,
-            moderate_group_message,
-        )
-    )
-
-    log.info(
-        "Denov Avto Nazorat Bot ishga tushmoqda. "
-        "Kanal kommentlari himoyalangan. "
-        "3 taklif = doimiy ruxsat. "
-        "Maxsus istisnolar faol."
-    )
-
-    app.run_polling(
-        allowed_updates=[
-            "message",
-            "chat_member",
-            "my_chat_member",
-        ],
-        drop_pending_updates=True,
-    )
-
-
-if __name__ == "__main__":
-    main()
+async def clean_service_messages(update
