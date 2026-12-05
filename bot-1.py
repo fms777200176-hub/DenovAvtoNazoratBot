@@ -1,10 +1,9 @@
+
 import asyncio
 import logging
 import os
 import time
 import sqlite3
-import threading
-from http.server import BaseHTTPRequestHandler, HTTPServer
 
 from html import escape
 
@@ -59,25 +58,6 @@ logging.basicConfig(
 )
 
 log = logging.getLogger("denov-avto-nazorat")
-
-
-# ---------------- RENDER PORT SERVER ----------------
-
-class HealthHandler(BaseHTTPRequestHandler):
-    def do_GET(self):
-        self.send_response(200)
-        self.end_headers()
-        self.wfile.write(b"OK")
-
-    def log_message(self, format, *args):
-        pass
-
-
-def start_health_server():
-    port = int(os.environ.get("PORT", "10000"))
-    server = HTTPServer(("0.0.0.0", port), HealthHandler)
-    threading.Thread(target=server.serve_forever, daemon=True).start()
-    log.info("HTTP health server port %s da ishga tushdi.", port)
 
 
 # ---------------- STATUSLAR ----------------
@@ -1002,7 +982,6 @@ async def post_init(application):
 def main():
 
     init_db()
-    start_health_server()
 
     app = (
         Application.builder()
