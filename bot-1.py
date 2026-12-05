@@ -131,8 +131,6 @@ def init_db():
             )
         """)
 
-        # Kanal postlarining muhokama guruhidagi
-        # avtomatik uzatilgan xabarlari ID raqamlarini saqlash.
         con.execute("""
             CREATE TABLE IF NOT EXISTS discussion_roots (
                 message_id INTEGER PRIMARY KEY,
@@ -140,7 +138,6 @@ def init_db():
             )
         """)
 
-        # Eski bazadagi muvaffaqiyatli foydalanuvchilarni saqlash.
         con.execute("""
             INSERT OR IGNORE INTO permanent_unlocks(
                 user_id, unlocked_at
@@ -347,22 +344,13 @@ def is_saved_discussion_root(message_id):
 
 
 def is_channel_discussion_message(message):
-    """
-    Kanal postining avtomatik nusxasi va unga yozilgan
-    kommentlar hamda kommentlarga berilgan javoblarni aniqlaydi.
-
-    Bunday xabarlarga moderatsiya qo'llanmaydi.
-    """
-
     current = message
 
-    # Telegram javob xabarlaridagi bog'lanishni tekshiramiz.
     for _ in range(10):
 
         if current is None:
             break
 
-        # Kanal postining muhokama guruhiga avtomatik nusxasi.
         if getattr(current, "is_automatic_forward", False):
             save_discussion_root(current.message_id)
             return True
@@ -372,7 +360,6 @@ def is_channel_discussion_message(message):
         if parent is None:
             break
 
-        # Avval saqlangan kanal postining ID raqamini tekshirish.
         if is_saved_discussion_root(parent.message_id):
             return True
 
@@ -444,12 +431,7 @@ async def send_temporary_group_message(
 
 async def notify_invite_progress(context, user_id, count):
 
-    if count <= last_notified_invite_count(user_id):
-        return
-
-    if count >= INVITE_TARGET:
-        mark_invite_progress(user_id, count)
-        return
+    mark_invite_progress(user_id, count)
 
     try:
         member = await context.bot.get_chat_member(
@@ -466,23 +448,28 @@ async def notify_invite_progress(context, user_id, count):
 
     remaining = max(0, INVITE_TARGET - count)
 
+    if remaining > 0:
+        progress_line = (
+            f"Siz <b>{count} ta</b> odam qo‘shdingiz, "
+            f"yana <b>{remaining} ta</b> odam qo‘shishingiz kerak."
+        )
+    else:
+        progress_line = (
+            f"Siz <b>{count} ta</b> odam qo‘shdingiz — "
+            "taklif sharti bajarildi!"
+        )
+
     try:
         await send_temporary_group_message(
             context,
             text=(
-                f"👋 <b>Assalomu alaykum, hurmatli {mention}!</b>\n\n"
-                "🚘 Guruhda erkin yozish uchun yana "
-                f"<b>{remaining} nafar</b> yangi a’zo qo‘shing.\n\n"
-                f"👥 <b>Natijangiz: {count}/{INVITE_TARGET}</b>\n"
-                "🎉 3 nafar a’zo qo‘shganingizdan so‘ng "
-                "yozish huquqingiz avtomatik ochiladi.\n\n"
-                "🤝 Faolligingiz uchun rahmat!"
+                f"👋 <b>Assalomu alaykum, {mention}!</b>\n\n"
+                f"🚘 {progress_line}\n\n"
+                f"👥 <b>Natijangiz: {count}/{INVITE_TARGET}</b>"
             ),
             parse_mode="HTML",
             disable_web_page_preview=True,
         )
-
-        mark_invite_progress(user_id, count)
 
     except TelegramError:
         log.exception(
@@ -597,6 +584,7 @@ async def send_subscription_prompt(context, user):
     )
 
     count = invite_count(user.id)
+    remaining = max(0, INVITE_TARGET - count)
 
     already_unlocked = has_permanent_unlock(user.id)
 
@@ -630,8 +618,8 @@ async def send_subscription_prompt(context, user):
             f"📣 <b>Hurmatli {mention}!</b>\n\n"
             "Guruhda yozish uchun kanalga obuna bo‘ling "
             f"va {INVITE_TARGET} ta yangi odam qo‘shing.\n\n"
-            f"👥 Qo‘shgan odamlaringiz: "
-            f"<b>{count}/{INVITE_TARGET}</b>"
+            f"Siz <b>{count} ta</b> odam qo‘shdingiz, "
+            f"yana <b>{remaining} ta</b> odam qo‘shishingiz kerak."
         )
 
     try:
@@ -697,7 +685,7 @@ async def check_subscription_callback(update, context):
     if not permanently_unlocked:
         remaining = max(0, INVITE_TARGET - invited)
         await query.answer(
-            f"ℹ️ Kanal obunasi tasdiqlandi, lekin guruhga yana {remaining} nafar a’zo qo‘shishingiz kerak ({invited}/{INVITE_TARGET}).",
+            f"ℹ️ Siz {invited} ta odam qo‘shdingiz, yana {remaining} ta odam qo‘shishingiz kerak.",
             show_alert=True,
         )
         return
@@ -816,10 +804,6 @@ async def moderate_group_message(update, context):
     if not message or not chat or chat.id != GROUP_ID:
         return
 
-    # MUHIM:
-    # Kanal postining avtomatik nusxasi,
-    # uning kommentlari va kommentlarga javoblar
-    # moderatsiyadan butunlay chiqariladi.
     if is_channel_discussion_message(message):
 
         log.info(
@@ -835,7 +819,6 @@ async def moderate_group_message(update, context):
     if not user or user.is_bot:
         return
 
-    # Maxsus foydalanuvchilar.
     if user.id in EXEMPT_USER_IDS:
 
         try:
@@ -850,7 +833,6 @@ async def moderate_group_message(update, context):
 
         return
 
-    # Buyruqlarga tegmaymiz.
     if message.text and message.text.startswith("/"):
         return
 
@@ -870,8 +852,6 @@ async def moderate_group_message(update, context):
         context, user.id
     )
 
-    # Doimiy ruxsat va kanal obunasi mavjud bo'lsa,
-    # foydalanuvchi bemalol yozadi.
     if permanently_unlocked and subscribed:
 
         await unlock_if_eligible(
@@ -880,7 +860,6 @@ async def moderate_group_message(update, context):
 
         return
 
-    # Shartlardan biri bajarilmasa xabar o'chiriladi.
     try:
         await message.delete()
 
@@ -892,7 +871,6 @@ async def moderate_group_message(update, context):
             user.id,
         )
 
-    # Kanalga obuna bo'lmagan bo'lsa.
     if not subscribed:
 
         await send_subscription_prompt(
@@ -901,7 +879,6 @@ async def moderate_group_message(update, context):
 
         return
 
-    # Obuna bor, lekin 3 ta odam qo'shmagan.
     now = time.monotonic()
 
     last_notice = context.application.bot_data.setdefault(
@@ -925,8 +902,8 @@ async def moderate_group_message(update, context):
                 context,
                 text=(
                     f"👋 <b>Assalomu alaykum, {mention}!</b>\n\n"
-                    "🚘 Guruhda erkin yozish uchun yana "
-                    f"<b>{remaining} nafar</b> yangi a’zo qo‘shing.\n\n"
+                    f"🚘 Siz <b>{invited} ta</b> odam qo‘shdingiz, "
+                    f"yana <b>{remaining} ta</b> odam qo‘shishingiz kerak.\n\n"
                     f"👥 <b>Natijangiz: "
                     f"{invited}/{INVITE_TARGET}</b>\n"
                     "🎉 3 nafar a’zo qo‘shganingizdan so‘ng "
@@ -1028,7 +1005,6 @@ async def post_init(application):
             "CHANNEL_ID va bot adminligini tekshiring."
         )
 
-    # Maxsus foydalanuvchilarning huquqini tiklash.
     for user_id in EXEMPT_USER_IDS:
 
         try:
@@ -1060,7 +1036,6 @@ def main():
         .build()
     )
 
-    # Kanal obunasi o'zgarishini kuzatish.
     app.add_handler(
         ChatMemberHandler(
             channel_membership_changed,
@@ -1068,7 +1043,6 @@ def main():
         )
     )
 
-    # Guruhga kirgan va chiqqan a'zolarni kuzatish.
     app.add_handler(
         ChatMemberHandler(
             track_group_member,
@@ -1077,7 +1051,6 @@ def main():
         group=-1,
     )
 
-    # Tugma bosilishini (obunani tekshirish) kuzatish.
     app.add_handler(
         CallbackQueryHandler(
             check_subscription_callback,
@@ -1085,7 +1058,6 @@ def main():
         )
     )
 
-    # Yangi a'zo va chiqib ketish xizmat xabarlarini tozalash.
     app.add_handler(
         MessageHandler(
             filters.Chat(GROUP_ID)
@@ -1097,9 +1069,6 @@ def main():
         )
     )
 
-    # Guruh xabarlarini tekshirish.
-    # Kanal kommentlari yuqoridagi funksiya orqali
-    # avtomatik ravishda moderatsiyadan chiqariladi.
     app.add_handler(
         MessageHandler(
             filters.Chat(GROUP_ID)
