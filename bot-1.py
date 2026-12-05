@@ -1,4 +1,3 @@
-
 import asyncio
 import logging
 import os
@@ -17,6 +16,7 @@ from telegram.constants import ChatMemberStatus
 from telegram.error import TelegramError
 from telegram.ext import (
     Application,
+    CallbackQueryHandler,
     ChatMemberHandler,
     ContextTypes,
     MessageHandler,
@@ -606,7 +606,13 @@ async def send_subscription_prompt(context, user):
                 "📢 DENOV AVTO SAVDO KANALIGA OBUNA BO‘LISH",
                 url=CHANNEL_URL,
             )
-        ]
+        ],
+        [
+            InlineKeyboardButton(
+                "✅ OBUNANI TEKSHIRISH",
+                callback_data="check_sub",
+            )
+        ],
     ])
 
     if already_unlocked:
@@ -643,6 +649,70 @@ async def send_subscription_prompt(context, user):
         log.exception(
             "Obuna xabari yuborilmadi: %s",
             user.id,
+        )
+
+
+# ---------------- OBUNANI TEKSHIRISH TUGMASI ----------------
+
+async def check_subscription_callback(update, context):
+
+    query = update.callback_query
+
+    if not query or query.data != "check_sub":
+        return
+
+    user = query.from_user
+
+    if not user:
+        return
+
+    if query.message and query.message.chat_id != GROUP_ID:
+        await query.answer()
+        return
+
+    if user.id in EXEMPT_USER_IDS:
+        await unlock_if_eligible(context, user.id)
+        await query.answer(
+            "✅ Sizga guruhda yozish ruxsati berilgan.",
+            show_alert=True,
+        )
+        return
+
+    invited = invite_count(user.id)
+    permanently_unlocked = has_permanent_unlock(user.id)
+
+    if invited >= INVITE_TARGET and not permanently_unlocked:
+        grant_permanent_unlock(user.id)
+        permanently_unlocked = True
+
+    subscribed = await is_subscribed(context, user.id)
+
+    if not subscribed:
+        await query.answer(
+            "❌ Siz hali kanalga obuna bo‘lmadingiz. Avval kanalga obuna bo‘lib, keyin qayta tekshiring.",
+            show_alert=True,
+        )
+        return
+
+    if not permanently_unlocked:
+        remaining = max(0, INVITE_TARGET - invited)
+        await query.answer(
+            f"ℹ️ Kanal obunasi tasdiqlandi, lekin guruhga yana {remaining} nafar a’zo qo‘shishingiz kerak ({invited}/{INVITE_TARGET}).",
+            show_alert=True,
+        )
+        return
+
+    unlocked = await unlock_if_eligible(context, user.id)
+
+    if unlocked:
+        await query.answer(
+            "✅ Tabriklaymiz! Shartlar bajarildi, endi guruhda yozishingiz mumkin.",
+            show_alert=True,
+        )
+    else:
+        await query.answer(
+            "⚠️ Ruxsatni tiklashda vaqtinchalik xatolik bo‘ldi, birozdan so‘ng qayta urinib ko‘ring.",
+            show_alert=True,
         )
 
 
@@ -1007,6 +1077,14 @@ def main():
         group=-1,
     )
 
+    # Tugma bosilishini (obunani tekshirish) kuzatish.
+    app.add_handler(
+        CallbackQueryHandler(
+            check_subscription_callback,
+            pattern="^check_sub$",
+        )
+    )
+
     # Yangi a'zo va chiqib ketish xizmat xabarlarini tozalash.
     app.add_handler(
         MessageHandler(
@@ -1041,6 +1119,7 @@ def main():
     app.run_polling(
         allowed_updates=[
             "message",
+            "callback_query",
             "chat_member",
             "my_chat_member",
         ],
